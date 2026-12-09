@@ -39,7 +39,12 @@ public final class StatsReport {
     }
 
     private static void send(final CommandSender sender, final String miniMessage) {
-        sender.sendMessage(MM.deserialize(miniMessage));
+        // every line on its own: tags are never closed, and adventure limits the nesting depth of styles to 128
+        final java.util.List<net.kyori.adventure.text.Component> lines = new java.util.ArrayList<>();
+        for (final String line : miniMessage.split("\n")) {
+            lines.add(MM.deserialize(line));
+        }
+        sender.sendMessage(net.kyori.adventure.text.Component.join(net.kyori.adventure.text.JoinConfiguration.newlines(), lines));
     }
 
     public static void toggle(final CommandSender sender, final boolean on) {
