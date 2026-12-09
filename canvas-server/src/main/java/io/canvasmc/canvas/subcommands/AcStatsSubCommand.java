@@ -9,6 +9,7 @@ import io.canvasmc.canvas.anticheat.stats.ProtectionModule;
 import io.canvasmc.canvas.anticheat.stats.StatsReport;
 import io.canvasmc.canvas.commands.CanvasCommands;
 import io.canvasmc.canvas.commands.SubCommand;
+import io.canvasmc.canvas.slowplugins.SlowPluginReport;
 import io.canvasmc.canvas.util.StringSuggestionProvider;
 import java.util.Arrays;
 import java.util.function.Consumer;
@@ -48,14 +49,18 @@ public class AcStatsSubCommand implements SubCommand {
             new AcStatsSubCommand(),
             new AcStatsSubCommand("acperf", false),
             new AcStatsSubCommand("acusage", false),
-            new AcStatsSubCommand("protectstats", false)
+            new AcStatsSubCommand("protectstats", false),
+            new AcStatsSubCommand("slowplugins", true)
         };
     }
 
     @Override
     public String getDescription() {
+        if (this.pluginsOnly) {
+            return "Plugins using the most region thread time, same as /canvas acstats plugins";
+        }
         return PERMISSION_NAME.equals(this.name)
-            ? "CPU, memory and allocations of every built-in protection (reset, detail, top, players, window, on, off)"
+            ? "CPU, memory and allocations of every built-in protection (reset, detail, top, players, window, on, off, plugins)"
             : "Alias of /canvas acstats";
     }
 
@@ -67,6 +72,13 @@ public class AcStatsSubCommand implements SubCommand {
     @Override
     public LiteralArgumentBuilder<CommandSourceStack> construct(final LiteralArgumentBuilder<CommandSourceStack> base, final CommandBuildContext buildContext) {
         base.requires(CanvasCommands.permission(PERMISSION_NAME));
+        if (this.pluginsOnly) {
+            return base
+                .executes(ctx -> reply(ctx, SlowPluginReport::plugins))
+                .then(literal("reset").executes(ctx -> reply(ctx, SlowPluginReport::reset)))
+                .then(literal("on").executes(ctx -> reply(ctx, sender -> SlowPluginReport.toggle(sender, true))))
+                .then(literal("off").executes(ctx -> reply(ctx, sender -> SlowPluginReport.toggle(sender, false))));
+        }
         return base
             .executes(ctx -> reply(ctx, StatsReport::summary))
             .then(literal("reset").executes(ctx -> reply(ctx, StatsReport::reset)))
@@ -87,8 +99,12 @@ public class AcStatsSubCommand implements SubCommand {
                     .executes(ctx -> {
                         final String module = StringArgumentType.getString(ctx, "module");
                         return reply(ctx, sender -> StatsReport.detail(sender, module));
-                    })));
-
+                    })))
+            .then(literal("plugins")
+                .executes(ctx -> reply(ctx, SlowPluginReport::plugins))
+                .then(literal("reset").executes(ctx -> reply(ctx, SlowPluginReport::reset)))
+                .then(literal("on").executes(ctx -> reply(ctx, sender -> SlowPluginReport.toggle(sender, true))))
+                .then(literal("off").executes(ctx -> reply(ctx, sender -> SlowPluginReport.toggle(sender, false)))));
     }
 
     private static int reply(final CommandContext<CommandSourceStack> ctx, final Consumer<CommandSender> action) {

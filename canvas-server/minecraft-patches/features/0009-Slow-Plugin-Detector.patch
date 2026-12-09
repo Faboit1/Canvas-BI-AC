@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:04:47 +0100
+Subject: [PATCH] Slow Plugin Detector
+
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 1b2ac5bfca44b081a0543fcca44a8961825fc105..56040215d87082a9af8b24a8a6d617ceac257a4e 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -599,6 +599,7 @@ public final class TickRegionScheduler {
+ 
+             final FoliaWatchdogThread.RunningTick runningTick = new FoliaWatchdogThread.RunningTick(tickStart, this, Thread.currentThread()); // Folia - region threading
+             WATCHDOG_THREAD.addTick(runningTick); // Folia - region threading
++            io.canvasmc.canvas.slowplugins.SlowPluginDetector.regionTickStarted(tickStart); // Canvas - slow plugin detector
+             try {
+                 // next start isn't updated until the end of this tick
+                 this.tickRegion(tickCount, tickStart, scheduledEnd);
+@@ -615,6 +616,7 @@ public final class TickRegionScheduler {
+                     io.canvasmc.canvas.anticheat.stats.ProtectionStats.regionTick(tickEnd - tickStart);
+                 }
+                 // Canvas end - protection stats
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.regionTickEnded(tickStart, tickEnd); // Canvas - slow plugin detector
+ 
+                 // in order to ensure all regions get their chance at scheduling, we have to ensure that regions
+                 // that exceed the max tick time are not always prioritised over everything else. Thus, we use the greatest
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index b48e683724d83ed249d3551098b8a22e4643d8fa..ee420b56429e325d60240faedd2a9903ebd0dfa8 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -35,11 +35,14 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+     @Contract(pure = true)
+     private static Runnable wrap(final Plugin plugin, final World world, final int chunkX, final int chunkZ, final Runnable run) {
+         return () -> {
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(plugin, "region task"); // Canvas - slow plugin detector
+             try {
+                 run.run();
+             } catch (final Throwable thrown) {
+                 plugin.getLogger().log(Level.WARNING, "Location task for " + plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", thrown);
++            } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+             }
+         };
+     }
+@@ -339,12 +342,14 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                 return;
+             }
+ 
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(this.plugin, "region task"); // Canvas - slow plugin detector
+             try {
+                 this.run.accept(this);
+             } catch (final Throwable thrown) {
+                 this.plugin.getLogger().log(Level.WARNING, "Location task for " + this.plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", thrown);
+             } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+                 boolean reschedule = false;
+                  if (!repeating) {
+                     this.setStateVolatile(STATE_FINISHED);

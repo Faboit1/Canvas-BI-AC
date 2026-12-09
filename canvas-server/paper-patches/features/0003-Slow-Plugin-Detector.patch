@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:04:50 +0100
+Subject: [PATCH] Slow Plugin Detector
+
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 937f9dec8a5264a1b4daa25a7d2b4b4f45eeb672..c1e0264f6b2e89ea2bb16841a398444119034102 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -53,6 +53,7 @@ class PaperEventManager {
+                 continue;
+             }
+ 
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(registration.getPlugin(), event.getClass()); // Canvas - slow plugin detector
+             try {
+                 registration.callEvent(event);
+             } catch (AuthorNagException ex) {
+@@ -74,6 +75,8 @@ class PaperEventManager {
+                 if (!(event instanceof ServerExceptionEvent)) { // We don't want to cause an endless event loop
+                     this.callEvent(new ServerExceptionEvent(new ServerEventException(msg, ex, registration.getPlugin(), registration.getListener(), event)));
+                 }
++            } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+             }
+         }
+     }
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+index 811b8efd155540beac19b70afa1885bff570cd3e..2cbbb32fcd745b720560ed59c715fab867ca3c1f 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+@@ -28,10 +28,13 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+                 // don't execute if the plugin is disabled
+                 return;
+             }
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(plugin, "entity task"); // Canvas - slow plugin detector
+             try {
+                 runnable.run();
+             } catch (final Throwable throwable) {
+                 plugin.getLogger().log(Level.WARNING, "Entity task for " + plugin.getDescription().getFullName() + " generated an exception", throwable);
++            } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+             }
+         };
+     }
+@@ -162,6 +165,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+ 
+             final boolean retired = entity.isRemoved();
+ 
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(this.plugin, "entity task"); // Canvas - slow plugin detector
+             try {
+                 if (!retired) {
+                     this.run.accept(this);
+@@ -173,6 +177,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Entity task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+                 boolean reschedule = false;
+                  if (!repeating && !retired) {
+                     this.setStateVolatile(STATE_FINISHED);
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+index 14ffbcb66006878eacf310547dad53718f8308eb..25051723442b1bd632e4640029579bc96e62cc3e 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+@@ -174,11 +174,13 @@ public class FoliaGlobalRegionScheduler implements GlobalRegionScheduler {
+                 return;
+             }
+ 
++            final long slowPluginStart = io.canvasmc.canvas.slowplugins.SlowPluginDetector.begin(this.plugin, "global task"); // Canvas - slow plugin detector
+             try {
+                 this.run.accept(this);
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Global task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
++                io.canvasmc.canvas.slowplugins.SlowPluginDetector.end(slowPluginStart); // Canvas - slow plugin detector
+                 boolean reschedule = false;
+                 if (!repeating) {
+                     this.setStateVolatile(STATE_FINISHED);

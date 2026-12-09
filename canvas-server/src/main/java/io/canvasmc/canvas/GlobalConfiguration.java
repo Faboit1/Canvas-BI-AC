@@ -259,6 +259,7 @@ public class GlobalConfiguration extends Part {
         }
 
         ProtectionStats.setEnabled(configuration.anticheat.stats.enabled);
+        io.canvasmc.canvas.slowplugins.SlowPluginDetector.configure(configuration.slowPluginDetector);
 
         // we do not want to allow larger unit values, nobody should autosave in units larger than
         // days, like who tf would use time units like "1 week"??
@@ -670,6 +671,34 @@ public class GlobalConfiguration extends Part {
         public int maxItemEntitiesPerChunk = 0;
         public int capCheckIntervalTicks = 20;
         public int protectPlayerDropsTicks = 6000;
+    }
+
+    {
+        option("slowPluginDetector")
+            .docs(
+                "Finds plugins that use a lot of region thread time. Plugin event handlers and tasks of the region,",
+                "entity and global region schedulers are timed per plugin, and a sampler thread looks at the stack",
+                "of calls that run longer than the threshold, to tell whether they wait for blocking I/O (files,",
+                "sockets, databases, HTTP, sleeping or waiting on futures). Shown by /canvas acstats plugins and",
+                "/canvas slowplugins. A warning per plugin is logged at most once a minute while it has calls over",
+                "the threshold"
+            );
+    }
+
+    public SlowPluginDetector slowPluginDetector = new SlowPluginDetector();
+    public static class SlowPluginDetector extends Part {
+
+        {
+            option("enabled").docs("Whether plugin calls on region threads are timed. Can also be toggled with /canvas slowplugins on|off");
+            option("thresholdMillis").docs("Single calls or region ticks longer than this many milliseconds count as slow").greaterThan(0.0F);
+            option("sampleIntervalMillis")
+                .docs("How often the sampler thread checks for calls running longer than the threshold, to sample their stack")
+                .greaterThan(0.0F);
+        }
+
+        public boolean enabled = false;
+        public double thresholdMillis = 50.0;
+        public int sampleIntervalMillis = 10;
     }
 
     {
