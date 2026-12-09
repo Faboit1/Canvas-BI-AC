@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:04:35 +0100
+Subject: [PATCH] Item Entity Limits
+
+
+diff --git a/net/minecraft/world/entity/item/ItemEntity.java b/net/minecraft/world/entity/item/ItemEntity.java
+index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8f69e90f3 100644
+--- a/net/minecraft/world/entity/item/ItemEntity.java
++++ b/net/minecraft/world/entity/item/ItemEntity.java
+@@ -55,6 +55,13 @@ public class ItemEntity extends Entity implements TraceableEntity {
+     public boolean canMobPickup = true; // Paper - Item#canEntityPickup
+     private int despawnRate = -1; // Paper - Alternative item-despawn-rate
+     public net.kyori.adventure.util.TriState frictionState = net.kyori.adventure.util.TriState.NOT_SET; // Paper - Friction API
++    // Canvas start - item entity limits
++    // state of the last merge attempt of the tick that found nothing to merge with, see GlobalConfiguration.ItemEntities.CheaperMerging
++    private long canvas$mergeFailPos = Long.MIN_VALUE;
++    private int canvas$mergeFailTick;
++    private int canvas$mergeFailCount;
++    private net.minecraft.world.item.@Nullable Item canvas$mergeFailItem;
++    // Canvas end - item entity limits
+ 
+     public ItemEntity(final EntityType<? extends ItemEntity> type, final Level level) {
+         super(type, level);
+@@ -208,8 +215,19 @@ public class ItemEntity extends Entity implements TraceableEntity {
+                 || Mth.floor(this.zo) != Mth.floor(this.getZ());
+             int rate = moved && !level().canvasConfig().entities.itemEntities.itemEntitiesWaitTwoSecondsForMergeCheckAlways ? 2 : 40; // Canvas - item entity wait 2s for merge check config
+             if (this.tickCount % rate == 0 && !this.level().isClientSide() && this.isMergable()) {
+-                this.mergeWithNeighbours();
++                this.mergeWithNeighbours(true); // Canvas - item entity limits
+             }
++            // Canvas start - item entity limits
++            if (!this.level().isClientSide() && !this.isRemoved()) {
++                final int itemCap = io.canvasmc.canvas.GlobalConfiguration.getInstance().itemEntities.maxItemEntitiesPerChunk;
++                if (itemCap > 0) {
++                    io.canvasmc.canvas.world.item.ItemEntityCap.check(this, itemCap);
++                    if (this.isRemoved()) {
++                        return;
++                    }
++                }
++            }
++            // Canvas end - item entity limits
+ 
+             if (this.age != -32768) {
+                 this.age++;
+@@ -254,6 +272,21 @@ public class ItemEntity extends Entity implements TraceableEntity {
+     }
+ 
+     private void mergeWithNeighbours() {
++        // Canvas start - item entity limits
++        this.mergeWithNeighbours(false);
++    }
++
++    /**
++     * @param fromTick whether this is the periodic attempt of the tick, the only one an earlier attempt that found
++     *                 nothing may skip
++     */
++    private void mergeWithNeighbours(final boolean fromTick) {
++        final io.canvasmc.canvas.GlobalConfiguration.ItemEntities.CheaperMerging cheaperMerging = io.canvasmc.canvas.GlobalConfiguration.getInstance().itemEntities.cheaperMerging;
++        if (cheaperMerging.enabled) {
++            this.canvas$mergeWithNeighboursBounded(fromTick, cheaperMerging);
++            return;
++        }
++        // Canvas end - item entity limits
+         if (this.isMergable()) {
+             double radius = this.level().spigotConfig.itemMerge; // Spigot
+             for (ItemEntity entity : this.level()
+@@ -276,6 +309,77 @@ public class ItemEntity extends Entity implements TraceableEntity {
+         }
+     }
+ 
++    // Canvas start - item entity limits
++    /**
++     * {@link #mergeWithNeighbours()} with bounded work: only items of the same kind are candidates (every other item
++     * fails {@link #areMergable} anyway), at most {@code maxCandidates} of them are looked at, in the order the
++     * unbounded search finds them, and an attempt of the tick that found nothing to merge with is not repeated until
++     * this item moved to another block, its stack changed or {@code recheckTicks} passed.
++     */
++    private void canvas$mergeWithNeighboursBounded(final boolean fromTick, final io.canvasmc.canvas.GlobalConfiguration.ItemEntities.CheaperMerging config) {
++        if (!this.isMergable()) {
++            return;
++        }
++        final ItemStack ownStack = this.getItem();
++        final net.minecraft.world.item.Item ownItem = ownStack.getItem();
++        final int countBefore = ownStack.getCount();
++        final long blockPos = this.blockPosition().asLong();
++        if (fromTick && this.canvas$mergeFailPos == blockPos && this.canvas$mergeFailItem == ownItem && this.canvas$mergeFailCount == countBefore
++            && this.tickCount - this.canvas$mergeFailTick < config.recheckTicks) {
++            return;
++        }
++
++        final double radius = this.level().spigotConfig.itemMerge;
++        final java.util.List<ItemEntity> candidates = new it.unimi.dsi.fastutil.objects.ObjectArrayList<>();
++        ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel) this.level()).moonrise$getEntityLookup().getEntities(
++            ItemEntity.class, null,
++            this.getBoundingBox().inflate(radius, this.level().paperConfig().entities.behavior.onlyMergeItemsHorizontally ? 0 : radius - 0.5D, radius),
++            candidates, other -> other != this && other.getItem().getItem() == ownItem && other.isMergable(), config.maxCandidates
++        );
++        for (final ItemEntity entity : candidates) {
++            if (this.canvas$tryMergeChecked(entity) && !this.isMergable()) {
++                break;
++            }
++        }
++
++        if (fromTick) {
++            if (this.isMergable() && this.getItem().getCount() == countBefore) {
++                this.canvas$mergeFailPos = blockPos;
++                this.canvas$mergeFailItem = ownItem;
++                this.canvas$mergeFailCount = countBefore;
++                this.canvas$mergeFailTick = this.tickCount;
++            } else {
++                this.canvas$mergeFailPos = Long.MIN_VALUE;
++            }
++        }
++    }
++
++    /**
++     * Merges with the other item like a merge attempt does, if it is mergeable and not behind a wall.
++     *
++     * @return whether a merge was tried, i.e. the other item passed the checks before {@link #tryToMerge}
++     */
++    public boolean canvas$tryMergeChecked(final ItemEntity other) {
++        if (!other.isMergable()) {
++            return false;
++        }
++        // Paper start - Fix items merging through walls
++        if (this.level().paperConfig().fixes.fixItemsMergingThroughWalls) {
++            if (this.level().clipDirect(this.position(), other.position(),
++                net.minecraft.world.phys.shapes.CollisionContext.of(this)) == net.minecraft.world.phys.HitResult.Type.BLOCK) {
++                return false;
++            }
++        }
++        // Paper end - Fix items merging through walls
++        this.tryToMerge(other);
++        return true;
++    }
++
++    public boolean canvas$isMergable() {
++        return this.isMergable();
++    }
++    // Canvas end - item entity limits
++
+     private boolean isMergable() {
+         ItemStack item = this.getItem();
+         return this.isAlive() && this.pickupDelay != 32767 && this.age != -32768 && this.age < this.despawnRate && item.getCount() < item.getMaxStackSize(); // Paper - Alternative item-despawn-rate
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index aed8730ec0a7b13e7a214212dfe19616555a820e..b0c16a10efbb67ba58b6e2d4a53475175bc49329 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -103,6 +103,11 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+     public boolean mustNotSave;
+     public boolean needsDecoration;
+     // CraftBukkit end
++    // Canvas start - item entity limits
++    public long canvas$itemCapNextCheck = Long.MIN_VALUE;
++    public long canvas$itemCapLastWarn;
++    public boolean canvas$itemCapWarned;
++    // Canvas end - item entity limits
+ 
+     // Paper start
+     boolean loadedTicketLevel;

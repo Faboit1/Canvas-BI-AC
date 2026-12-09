@@ -586,6 +586,61 @@ public class GlobalConfiguration extends Part {
     }
 
     {
+        option("itemEntities")
+            .docs(
+                "Limits on the work huge piles of dropped items cause. Every item entity that isn't a full stack looks",
+                "for other items to merge with every 2 ticks while it moves and every 40 ticks while it rests, so",
+                "thousands of items in one place make region ticks take seconds"
+            );
+    }
+
+    public ItemEntities itemEntities = new ItemEntities();
+    public static class ItemEntities extends Part {
+
+        {
+            option("cheaperMerging")
+                .docs(
+                    "Bounds the work of item merging. Small piles merge exactly like without it: only items of the same",
+                    "kind are looked at (no other item could merge anyway), and an item stops looking once it found",
+                    "max-candidates items of its kind. An item that found nothing to merge with doesn't look again until",
+                    "it moved to another block, its stack changed or recheck-ticks passed; items that arrive later still",
+                    "find it, as they look for themselves"
+                );
+            option("maxItemEntitiesPerChunk")
+                .docs(
+                    "Most item entities a chunk may hold, 0 for no limit. A chunk with more is handled on the thread",
+                    "owning it: items of the same kind within the merge radius are merged first, then the oldest items",
+                    "are removed (with an ItemDespawnEvent plugins can cancel) until the limit is met. Items with a custom",
+                    "name, enchantments or any other non-default data, items meant for a player, items that never",
+                    "despawn and items dropped by a player within protect-player-drops-ticks are never removed. A",
+                    "warning with the chunk coordinates is logged at most once a minute per chunk, so farms can be found"
+                ).greaterThanOrEqualTo(0.0F);
+            option("capCheckIntervalTicks").docs("Ticks between two checks of the same chunk against the limit").greaterThan(0.0F);
+            option("protectPlayerDropsTicks")
+                .docs("Items dropped by a player (or for a player, like death drops) are not removed by the limit until they are this many ticks old")
+                .greaterThanOrEqualTo(0.0F);
+        }
+
+        public CheaperMerging cheaperMerging = new CheaperMerging();
+        public static class CheaperMerging extends Part {
+
+            {
+                option("enabled").docs("Whether item merging is bounded");
+                option("maxCandidates").docs("Most items of the same kind one item looks at per merge attempt").greaterThan(0.0F);
+                option("recheckTicks").docs("Ticks after which an item that found nothing to merge with looks again even if nothing changed").greaterThan(0.0F);
+            }
+
+            public boolean enabled = false;
+            public int maxCandidates = 32;
+            public int recheckTicks = 100;
+        }
+
+        public int maxItemEntitiesPerChunk = 0;
+        public int capCheckIntervalTicks = 20;
+        public int protectPlayerDropsTicks = 6000;
+    }
+
+    {
         option("exploitProtection")
             .docs(
                 "Limits on packets that modified clients send in floods or out of order, to lag the server through",
