@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
  */
 public final class StatsReport {
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("CanvasAcStats");
     private static final MiniMessage MM = MiniMessage.miniMessage();
     private static final String HEAD = "<#a05af5>";
     private static final String NAME = "<#d0a8fc>";
@@ -131,8 +132,10 @@ public final class StatsReport {
 
     public static void summary(final CommandSender sender) {
         final List<Rates> rates = rates();
-        estimateMemory().thenAccept((final long @Nullable [] memory) -> {
-            final StringBuilder out = new StringBuilder(header("Protection resource usage", rates));
+        // the reply runs on a player's region thread, server wide state is read here on the command's thread
+        final String header = header("Protection resource usage", rates);
+        withMemory(sender, (final long @Nullable [] memory) -> {
+            final StringBuilder out = new StringBuilder(header);
             final List<String> idle = new ArrayList<>();
             for (final Rates rate : rates) {
                 final long mem = memory == null ? 0L : memory[rate.module().ordinal()];
@@ -245,7 +248,7 @@ public final class StatsReport {
         }
         final Rates rate = rates().get(module.ordinal());
         final long[] totals = ProtectionStats.counters(module).copy();
-        estimateMemory().thenAccept((final long @Nullable [] memory) -> {
+        withMemory(sender, (final long @Nullable [] memory) -> {
             final long mem = memory == null ? 0L : memory[module.ordinal()];
             final StringBuilder out = new StringBuilder();
             out.append(HEAD).append("<bold>").append(module.id()).append("</bold></").append(HEAD.substring(1)).append(MUTED).append(' ').append(module.description());
@@ -263,6 +266,17 @@ public final class StatsReport {
             }
             out.append('\n').append("<dark_gray>Network bytes are not measured; withheld counts packets, receivers or blocks kept from clients.");
             send(sender, out.toString());
+        });
+    }
+
+    /**
+     * Runs the reply once the memory estimate is done, reporting failures instead of losing them in the future.
+     */
+    private static void withMemory(final CommandSender sender, final java.util.function.Consumer<long @Nullable []> reply) {
+        estimateMemory().thenAccept(reply).exceptionally((final Throwable thrown) -> {
+            LOGGER.error("/canvas acstats failed", thrown);
+            send(sender, "<red>/canvas acstats failed: " + MM.escapeTags(String.valueOf(thrown)) + ", see the console");
+            return null;
         });
     }
 

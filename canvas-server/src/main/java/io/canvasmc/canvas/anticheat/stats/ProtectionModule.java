@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 public enum ProtectionModule {
 
     ANTI_XRAY("anti-xray", "Ray traced anti-xray: hides blocks the player can't see (RayTraceAntiXray)", false, null),
-    ORE_OBFUSCATION("ore-obfuscation", "Paper engine obfuscation of the blocks in chunk packets (ChunkPacketBlockControllerAntiXray)", false, "chunk-packets"),
+    ORE_OBFUSCATION("ore-obfuscation", "Paper engine obfuscation of the blocks in chunk packets, on Paper's anti-xray executor (ChunkPacketBlockControllerAntiXray)", false, null),
     ANTI_ESP("anti-esp", "Hides entities the player can't see: ray traced checks and the tracker check (EntityVisibility)", false, null),
     ENTITY_TRACKER_CHECK("tracker-check", "Per entity and player visibility check of the entity tracker, anti-ESP, anti-freecam and invisible players (PlayerVisibility#canSee)", true, null),
     ANTI_FREECAM("anti-freecam", "Masks chunk sections and blocks the player can't see from where they are (FreecamGuard)", false, null),
