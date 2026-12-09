@@ -1,6 +1,7 @@
 package io.canvasmc.canvas;
 
 import ca.spottedleaf.moonrise.common.util.SimpleThreadUnsafeRandom;
+import io.canvasmc.canvas.anticheat.stats.ProtectionStats;
 import io.canvasmc.canvas.commands.CanvasCommands;
 import io.canvasmc.canvas.configuration.ConfigurationProvider;
 import io.canvasmc.canvas.configuration.Part;
@@ -9,6 +10,7 @@ import io.canvasmc.canvas.configuration.Style;
 import io.canvasmc.canvas.configuration.Undocumented;
 import io.canvasmc.canvas.configuration.Validator;
 import io.canvasmc.canvas.simd.SIMDDetection;
+import io.canvasmc.canvas.subcommands.AcStatsSubCommand;
 import io.canvasmc.canvas.subcommands.MobCapsSubCommand;
 import io.canvasmc.canvas.subcommands.RegionBarSubCommand;
 import io.canvasmc.canvas.subcommands.RegionTickSubCommand;
@@ -251,9 +253,12 @@ public class GlobalConfiguration extends Part {
                 RegionTickSubCommand.class // TODO - merge this into regiondata command
                 // RegionDataCommand.class // TODO - regiondata command
             );
+            CanvasCommands.register(AcStatsSubCommand.all());
 
             broadcast("Registered all Canvas commands", INFO);
         }
+
+        ProtectionStats.setEnabled(configuration.anticheat.stats.enabled);
 
         // we do not want to allow larger unit values, nobody should autosave in units larger than
         // days, like who tf would use time units like "1 week"??
@@ -583,6 +588,33 @@ public class GlobalConfiguration extends Part {
         }
 
         public int workerThreads = -1;
+
+        {
+            option("stats")
+                .docs(
+                    "Measures how much CPU time, memory and allocations every built-in protection (anti-xray, anti-ESP,",
+                    "anti-freecam, storage hiding and the others) uses, shown by /canvas acstats (also /acstats,",
+                    "/acperf, /acusage and /protectstats, permission canvas.command.acstats, operators by default)"
+                );
+        }
+
+        public Stats stats = new Stats();
+        public static class Stats extends Part {
+
+            {
+                option("enabled")
+                    .docs(
+                        "Whether the measurements run from startup. They can also be turned on and off at runtime with",
+                        "/canvas acstats on and /canvas acstats off. While off, every measured place costs a single branch"
+                    );
+                option("defaultWindowSeconds")
+                    .docs("Seconds of recent history the rates in /canvas acstats are computed over, at most 600")
+                    .between(1.0F, 600.0F);
+            }
+
+            public boolean enabled = false;
+            public int defaultWindowSeconds = 60;
+        }
     }
 
     {

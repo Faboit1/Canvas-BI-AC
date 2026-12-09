@@ -6,12 +6,16 @@ import io.canvasmc.canvas.anticheat.antiesp.EntityVisibility;
 import io.canvasmc.canvas.anticheat.antixray.RayTraceAntiXray;
 import io.canvasmc.canvas.anticheat.antixray.RayTraceObfuscation;
 import io.canvasmc.canvas.anticheat.disguise.BlockDisguises;
+import io.canvasmc.canvas.anticheat.disguise.ChunkRewrite;
 import io.canvasmc.canvas.anticheat.freecam.ChunkMasking;
 import io.canvasmc.canvas.anticheat.freecam.FreecamGuard;
 import io.canvasmc.canvas.anticheat.invisibility.InvisiblePlayers;
 import io.canvasmc.canvas.anticheat.raytrace.OcclusionAccess;
 import io.canvasmc.canvas.anticheat.raytrace.OcclusionCache;
+import io.canvasmc.canvas.anticheat.stats.ProtectionModule;
+import io.canvasmc.canvas.anticheat.stats.ProtectionStats;
 import io.canvasmc.canvas.anticheat.storage.StorageGuard;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,6 +56,11 @@ public final class PlayerVisibility {
     public static final String BYPASS_INVISIBLE_PLAYERS = "canvas.anticheat.bypass.invisibleplayers";
 
     private static final int PERMISSION_REFRESH_INTERVAL = 100;
+    /** the statistics module of each entry of {@link #modules} */
+    private static final ProtectionModule[] STAT_MODULES = {
+        ProtectionModule.ANTI_XRAY, ProtectionModule.ANTI_ESP,
+        ProtectionModule.ANTI_FREECAM, ProtectionModule.STORAGE_HIDING
+    };
 
     public final ServerPlayer player;
 
@@ -65,6 +74,10 @@ public final class PlayerVisibility {
     public final InvisiblePlayers invisiblePlayers;
 
     private final VisibilityModule[] modules;
+    /** nanoseconds the protections spent for this player while the statistics were on, on region threads and on workers */
+    public final LongAdder statRegionNanos = new LongAdder();
+    public final LongAdder statWorkerNanos = new LongAdder();
+    public final long statSince = System.nanoTime();
     private final boolean[] moduleActive;
 
     // region thread state
@@ -100,7 +113,7 @@ public final class PlayerVisibility {
         this.moduleActive = new boolean[this.modules.length];
         this.jobs = new Job[this.modules.length];
         for (int i = 0; i < this.jobs.length; ++i) {
-            this.jobs[i] = new Job(this.modules[i]);
+            this.jobs[i] = new Job(this.modules[i], STAT_MODULES[i]);
         }
     }
 
@@ -190,7 +203,10 @@ public final class PlayerVisibility {
             }
             this.moduleActive[i] = active;
         }
+        long statTime = ProtectionStats.start();
+        long statAlloc = ProtectionStats.startAllocation(ProtectionModule.UNDERGROUND_VIEW_DISTANCE);
         this.undergroundViewDistance.tick(config.undergroundViewDistance);
+        statTime = this.lap(ProtectionModule.UNDERGROUND_VIEW_DISTANCE, statTime, statAlloc);
 
         for (int i = 0; i < this.modules.length; ++i) {
             final Job job = this.jobs[i];
@@ -199,39 +215,80 @@ public final class PlayerVisibility {
                 job.snapshot = null;
                 job.done = false;
                 if (jobSnapshot.epoch == this.epoch && this.moduleActive[i]) {
+                    statAlloc = ProtectionStats.startAllocation(STAT_MODULES[i]);
                     this.modules[i].applyResults(jobSnapshot);
+                    statTime = this.lap(STAT_MODULES[i], statTime, statAlloc);
                 }
             }
         }
 
         final CameraSnapshot snapshot = this.snapshot(level);
         for (int i = 0; i < this.modules.length; ++i) {
+            statAlloc = ProtectionStats.startAllocation(STAT_MODULES[i]);
             if (this.moduleActive[i]) {
                 this.modules[i].tick(snapshot);
             } else {
                 this.modules[i].tickInactive();
             }
+            statTime = this.lap(STAT_MODULES[i], statTime, statAlloc);
         }
 
         for (int i = 0; i < this.modules.length; ++i) {
             final Job job = this.jobs[i];
-            if (job.snapshot == null && this.moduleActive[i] && this.modules[i].prepareAsync(snapshot)) {
-                job.snapshot = snapshot;
-                AnticheatExecutor.execute(() -> this.runJob(job, snapshot), this.modules[i].isLatencySensitive());
+            if (job.snapshot == null && this.moduleActive[i]) {
+                statAlloc = ProtectionStats.startAllocation(STAT_MODULES[i]);
+                final boolean needsJob = this.modules[i].prepareAsync(snapshot);
+                statTime = this.lap(STAT_MODULES[i], statTime, statAlloc);
+                if (needsJob) {
+                    job.snapshot = snapshot;
+                    AnticheatExecutor.execute(() -> this.runJob(job, snapshot), this.modules[i].isLatencySensitive());
+                }
             }
         }
+        statAlloc = ProtectionStats.startAllocation(ProtectionModule.ANTI_BUD);
         this.antiBud.tick(config);
+        statTime = this.lap(ProtectionModule.ANTI_BUD, statTime, statAlloc);
+        statAlloc = ProtectionStats.startAllocation(ProtectionModule.BLOCK_DISGUISES);
         this.disguises.tick();
+        statTime = this.lap(ProtectionModule.BLOCK_DISGUISES, statTime, statAlloc);
+        statAlloc = ProtectionStats.startAllocation(ProtectionModule.INVISIBLE_PLAYERS);
         this.invisiblePlayers.tick();
+        this.lap(ProtectionModule.INVISIBLE_PLAYERS, statTime, statAlloc);
+    }
+
+    /**
+     * Records the time since {@code start} for the module and this player.
+     *
+     * @return the current time, the start of the next measurement, or {@code 0} while the statistics are off
+     */
+    private long lap(final ProtectionModule module, final long start, final long allocStart) {
+        if (start == 0L) {
+            return 0L;
+        }
+        ProtectionStats.endAllocation(module, allocStart);
+        final long now = System.nanoTime();
+        final long nanos = now - start;
+        ProtectionStats.record(module, nanos, 1, 0);
+        this.statRegionNanos.add(nanos);
+        return now;
     }
 
     private void runJob(final Job job, final CameraSnapshot snapshot) {
+        final ProtectionModule statModule = job.statModule;
+        final long statTime = ProtectionStats.start();
+        final long statAlloc = ProtectionStats.startAllocation(statModule);
         try {
             job.module.runAsync(snapshot, new OcclusionAccess(snapshot.level));
         } catch (final Throwable thrown) {
             AnticheatExecutor.LOGGER.error("Visibility job of {} failed for player {}", job.module.getClass().getSimpleName(), this.player.getScoreboardName(), thrown);
         } finally {
             OcclusionCache.releaseCurrent();
+            if (statTime != 0L) {
+                ProtectionStats.endAllocation(statModule, statAlloc);
+                final long nanos = System.nanoTime() - statTime;
+                ProtectionStats.record(statModule, nanos, 1, 0);
+                this.statWorkerNanos.add(nanos);
+            }
             job.done = true;
         }
     }
@@ -375,10 +432,26 @@ public final class PlayerVisibility {
      * storage hiding applied.
      */
     public ClientboundLevelChunkWithLightPacket createChunkPacket(final LevelChunk chunk, final boolean modifyBlocks) {
+        final long statTime = ProtectionStats.start();
+        final long statAlloc = ProtectionStats.startAllocation(ProtectionModule.CHUNK_PACKETS);
         try {
             // blocks ray traced anti-xray revealed stay real when the chunk is sent again
             RayTraceObfuscation.keepReal(this.antiXray.revealedIn(chunk));
-            return this.antiFreecam.createChunkPacket(chunk, modifyBlocks && !this.bypassesAntiXray(), this.disguises.prepareChunk(chunk));
+            final long disguiseTime = ProtectionStats.start();
+            final @Nullable ChunkRewrite rewrite = this.disguises.prepareChunk(chunk);
+            long disguiseNanos = 0L;
+            if (disguiseTime != 0L) {
+                disguiseNanos = System.nanoTime() - disguiseTime;
+                ProtectionStats.record(ProtectionModule.BLOCK_DISGUISES, disguiseNanos, 1, 1);
+            }
+            final ClientboundLevelChunkWithLightPacket ret = this.antiFreecam.createChunkPacket(chunk, modifyBlocks && !this.bypassesAntiXray(), rewrite);
+            if (statTime != 0L) {
+                ProtectionStats.endAllocation(ProtectionModule.CHUNK_PACKETS, statAlloc);
+                final long nanos = System.nanoTime() - statTime;
+                ProtectionStats.record(ProtectionModule.CHUNK_PACKETS, nanos - disguiseNanos, 1, 1);
+                (ProtectionStats.threadKind() == ProtectionStats.THREAD_WORKER ? this.statWorkerNanos : this.statRegionNanos).add(nanos);
+            }
+            return ret;
         } catch (final RuntimeException thrown) {
             this.failed("createChunkPacket", thrown);
             return new ClientboundLevelChunkWithLightPacket(chunk, chunk.getLevel().getLightEngine(), null, null, modifyBlocks);
@@ -392,8 +465,15 @@ public final class PlayerVisibility {
      */
     public void onChunkSent(final LevelChunk chunk, final ClientboundLevelChunkWithLightPacket packet) {
         try {
+            long statTime = ProtectionStats.start();
             this.antiXray.onChunkSent(chunk, packet);
+            if (statTime != 0L) {
+                final long now = System.nanoTime();
+                ProtectionStats.record(ProtectionModule.ANTI_XRAY, now - statTime, 1, 1);
+                statTime = now;
+            }
             this.antiFreecam.onChunkSent(chunk, packet);
+            ProtectionStats.end(ProtectionModule.ANTI_FREECAM, statTime, 1);
         } catch (final RuntimeException thrown) {
             this.failed("onChunkSent", thrown);
         }
@@ -418,14 +498,21 @@ public final class PlayerVisibility {
      * Entity tracker check, called every tick for every entity in tracking range. Must be cheap.
      */
     public boolean canSee(final Entity entity) {
+        final long statTime = ProtectionStats.startSampled(ProtectionModule.ENTITY_TRACKER_CHECK);
         try {
             // anti-ESP keeps its view of hidden invisible players up to date as well, their particles need it
             final boolean visible = entity.getRootVehicle() == this.player.getRootVehicle()
                 || !this.antiFreecam.isEntityMasked(entity) && this.antiEsp.canSee(entity);
-            return this.invisiblePlayers.maySee(entity) && visible;
+            final boolean ret = this.invisiblePlayers.maySee(entity) && visible;
+            if (statTime != 0L && !ret) {
+                ProtectionStats.withheld(ProtectionModule.ENTITY_TRACKER_CHECK, ProtectionStats.SAMPLE_RATE);
+            }
+            return ret;
         } catch (final RuntimeException thrown) {
             this.failed("canSee", thrown);
             return true;
+        } finally {
+            ProtectionStats.endSampled(ProtectionModule.ENTITY_TRACKER_CHECK, statTime);
         }
     }
 
@@ -635,8 +722,23 @@ public final class PlayerVisibility {
      */
     public @Nullable ClientboundLightUpdatePacket filterLightUpdate(final ClientboundLightUpdatePacket packet, final BlockDisguises.@Nullable LightScan disguiseScan) {
         try {
+            long statTime = ProtectionStats.start();
             final ClientboundLightUpdatePacket corrected = this.disguises.correctLight(packet, disguiseScan);
-            return corrected == null ? null : this.antiFreecam.filterLightUpdate(corrected);
+            if (statTime != 0L) {
+                final long now = System.nanoTime();
+                ProtectionStats.record(ProtectionModule.BLOCK_DISGUISES, now - statTime, 1, 1);
+                statTime = now;
+            }
+            if (corrected == null) {
+                ProtectionStats.withheld(ProtectionModule.BLOCK_DISGUISES, 1);
+                return null;
+            }
+            final ClientboundLightUpdatePacket ret = this.antiFreecam.filterLightUpdate(corrected);
+            ProtectionStats.end(ProtectionModule.ANTI_FREECAM, statTime, 1);
+            if (ret == null) {
+                ProtectionStats.withheld(ProtectionModule.ANTI_FREECAM, 1);
+            }
+            return ret;
         } catch (final RuntimeException thrown) {
             this.failed("filterLightUpdate", thrown);
             return packet;
@@ -729,6 +831,32 @@ public final class PlayerVisibility {
     }
 
     /**
+     * Estimates the memory the protections keep for this player, see {@link io.canvasmc.canvas.anticheat.stats.MemoryEstimator}.
+     * Must be called on the region thread owning the player.
+     *
+     * @return estimated bytes per {@link ProtectionModule}, indexed by ordinal, negative where the walk was cut short
+     */
+    public long[] estimateRetainedBytes() {
+        final ProtectionModule[] modules = {
+            ProtectionModule.ANTI_XRAY, ProtectionModule.ANTI_ESP, ProtectionModule.ANTI_FREECAM, ProtectionModule.STORAGE_HIDING,
+            ProtectionModule.ANTI_BUD, ProtectionModule.INVISIBLE_PLAYERS, ProtectionModule.UNDERGROUND_VIEW_DISTANCE,
+            ProtectionModule.EXPLOIT_PROTECTION,
+            // last: the disguises reference anti-bud and storage hiding, whose state is counted for them already
+            ProtectionModule.BLOCK_DISGUISES
+        };
+        final Object[] roots = {
+            this.antiXray, this.antiEsp, this.antiFreecam, this.storage, this.antiBud, this.invisiblePlayers,
+            this.undergroundViewDistance, this.player.connection == null ? null : this.player.connection.packetGuard, this.disguises
+        };
+        final long[] estimated = io.canvasmc.canvas.anticheat.stats.MemoryEstimator.estimateEach(roots);
+        final long[] ret = new long[ProtectionModule.VALUES.length];
+        for (int i = 0; i < modules.length; ++i) {
+            ret[modules[i].ordinal()] = estimated[i];
+        }
+        return ret;
+    }
+
+    /**
      * @return the maximum chunk send distance for this player, or {@link Integer#MAX_VALUE} for no limit
      */
     public int sendDistanceCap() {
@@ -742,11 +870,13 @@ public final class PlayerVisibility {
     private static final class Job {
 
         final VisibilityModule module;
+        final ProtectionModule statModule;
         @Nullable CameraSnapshot snapshot;
         volatile boolean done;
 
-        Job(final VisibilityModule module) {
+        Job(final VisibilityModule module, final ProtectionModule statModule) {
             this.module = module;
+            this.statModule = statModule;
         }
     }
 }
