@@ -1,5 +1,7 @@
 package io.canvasmc.canvas.anticheat;
 
+import io.canvasmc.canvas.anticheat.stats.ProtectionModule;
+import io.canvasmc.canvas.anticheat.stats.ProtectionStats;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -30,11 +32,16 @@ public final class HealthObfuscation {
      * in a world with health obfuscation, otherwise the given values
      */
     public static List<SynchedEntityData.DataValue<?>> sanitizeFor(final Entity entity, final ServerPlayer receiver, final List<SynchedEntityData.DataValue<?>> values) {
-        if (entity == receiver || !appliesTo(entity)) {
-            return values;
+        final long statTime = ProtectionStats.startSampled(ProtectionModule.HEALTH_OBFUSCATION);
+        try {
+            if (entity == receiver || !appliesTo(entity)) {
+                return values;
+            }
+            final List<SynchedEntityData.DataValue<?>> sanitized = sanitize((LivingEntity) entity, values);
+            return sanitized == null ? values : sanitized;
+        } finally {
+            ProtectionStats.endSampled(ProtectionModule.HEALTH_OBFUSCATION, statTime);
         }
-        final List<SynchedEntityData.DataValue<?>> sanitized = sanitize((LivingEntity) entity, values);
-        return sanitized == null ? values : sanitized;
     }
 
     /**

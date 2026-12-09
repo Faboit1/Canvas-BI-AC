@@ -49,7 +49,7 @@ public final class AnticheatExecutor {
         ret = new ThreadPoolExecutor(
             threads, threads, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
             (final Runnable runnable) -> {
-                final Thread thread = new Thread(runnable, name + id.getAndIncrement());
+                final Thread thread = new WorkerThread(runnable, name + id.getAndIncrement());
                 thread.setDaemon(true);
                 thread.setUncaughtExceptionHandler((final Thread t, final Throwable thrown) -> LOGGER.error("Uncaught exception in {}", t.getName(), thrown));
                 return thread;
@@ -63,6 +63,17 @@ public final class AnticheatExecutor {
             AnticheatExecutor.background = ret;
         }
         return ret;
+    }
+
+    /**
+     * Threads of the anticheat worker pools, a distinct class so time measured on them can be told apart from time
+     * measured on region threads, see {@link io.canvasmc.canvas.anticheat.stats.ProtectionStats}.
+     */
+    public static final class WorkerThread extends Thread {
+
+        WorkerThread(final Runnable task, final String name) {
+            super(task, name);
+        }
     }
 
     private static int defaultThreadCount() {

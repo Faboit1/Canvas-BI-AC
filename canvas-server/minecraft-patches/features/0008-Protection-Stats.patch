@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:04:47 +0100
+Subject: [PATCH] Protection Stats
+
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index eac0186c0f5271a090cd9fd75d6ca11434e7e643..955389495e5e37b963bc426d82c6233776a20336 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -587,6 +587,11 @@ public final class TickRegionScheduler {
+                 WATCHDOG_THREAD.removeTick(runningTick); // Folia - region threading
+                 final long tickEnd = System.nanoTime();
+                 final long cpuEnd = MEASURE_CPU_TIME ? THREAD_MX_BEAN.getCurrentThreadCpuTime() : 0L;
++                // Canvas start - protection stats
++                if (io.canvasmc.canvas.anticheat.stats.ProtectionStats.isEnabled()) {
++                    io.canvasmc.canvas.anticheat.stats.ProtectionStats.regionTick(tickEnd - tickStart);
++                }
++                // Canvas end - protection stats
+ 
+                 // in order to ensure all regions get their chance at scheduling, we have to ensure that regions
+                 // that exceed the max tick time are not always prioritised over everything else. Thus, we use the greatest

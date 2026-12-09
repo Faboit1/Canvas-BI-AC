@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:04:50 +0100
+Subject: [PATCH] Protection Stats
+
+
+diff --git a/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java b/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java
+index 868301b3c57f6a3f10967ddcb0699858dc5f57cc..fee8dda902d5ca79c6624acfbe2762d9ae49de50 100644
+--- a/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java
++++ b/src/main/java/io/papermc/paper/antixray/ChunkPacketBlockControllerAntiXray.java
+@@ -239,6 +239,21 @@ public final class ChunkPacketBlockControllerAntiXray extends ChunkPacketBlockCo
+     private static final ThreadLocal<boolean[][]> NEXT_NEXT = ThreadLocal.withInitial(() -> new boolean[16][16]);
+ 
+     public void obfuscate(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray) {
++        // Canvas start - protection stats
++        final long statTime = io.canvasmc.canvas.anticheat.stats.ProtectionStats.start();
++        final long statAlloc = io.canvasmc.canvas.anticheat.stats.ProtectionStats.startAllocation(io.canvasmc.canvas.anticheat.stats.ProtectionModule.ORE_OBFUSCATION);
++        try {
++            this.obfuscate0(chunkPacketInfoAntiXray);
++        } finally {
++            if (statTime != 0L) {
++                io.canvasmc.canvas.anticheat.stats.ProtectionStats.endAllocation(io.canvasmc.canvas.anticheat.stats.ProtectionModule.ORE_OBFUSCATION, statAlloc);
++                io.canvasmc.canvas.anticheat.stats.ProtectionStats.end(io.canvasmc.canvas.anticheat.stats.ProtectionModule.ORE_OBFUSCATION, statTime, 1);
++            }
++        }
++    }
++
++    private void obfuscate0(ChunkPacketInfoAntiXray chunkPacketInfoAntiXray) {
++        // Canvas end - protection stats
+         // Canvas start - visibility anticheat - traced blocks are hidden like paper's hidden blocks while they aren't exposed
+         final io.canvasmc.canvas.anticheat.antixray.RayTraceObfuscation rayTraceObfuscation = chunkPacketInfoAntiXray.getRayTraceObfuscation();
+         final boolean[] obfuscateGlobal = rayTraceObfuscation == null ? this.obfuscateGlobal : rayTraceObfuscation.obfuscateGlobal();

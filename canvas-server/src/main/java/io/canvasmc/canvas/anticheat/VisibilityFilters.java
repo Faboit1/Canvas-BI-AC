@@ -4,6 +4,8 @@ import io.canvasmc.canvas.WorldConfig;
 import io.canvasmc.canvas.anticheat.antibud.BudDisguise;
 import io.canvasmc.canvas.anticheat.disguise.BlockDisguises;
 import io.canvasmc.canvas.anticheat.freecam.FreecamGuard;
+import io.canvasmc.canvas.anticheat.stats.ProtectionModule;
+import io.canvasmc.canvas.anticheat.stats.ProtectionStats;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -63,6 +65,16 @@ public final class VisibilityFilters {
      * none of them hides the position
      */
     public static List<ServerPlayer> receiversOf(final List<ServerPlayer> players, final BlockPos pos, final BlockState state) {
+        final long statTime = ProtectionStats.start();
+        final List<ServerPlayer> ret = receiversOf0(players, pos, state);
+        if (statTime != 0L) {
+            ProtectionStats.end(ProtectionModule.PACKET_FILTERS, statTime, players.size());
+            ProtectionStats.withheld(ProtectionModule.PACKET_FILTERS, players.size() - ret.size());
+        }
+        return ret;
+    }
+
+    private static List<ServerPlayer> receiversOf0(final List<ServerPlayer> players, final BlockPos pos, final BlockState state) {
         final int x = pos.getX();
         final int y = pos.getY();
         final int z = pos.getZ();
@@ -116,11 +128,19 @@ public final class VisibilityFilters {
      * Sends a multi block update to every player, leaving out the positions each player must not see.
      */
     public static void broadcastSectionUpdate(final List<ServerPlayer> players, final ClientboundSectionBlocksUpdatePacket packet) {
+        final long statTime = ProtectionStats.start();
+        int withheld = 0;
         for (final ServerPlayer player : players) {
             final ClientboundSectionBlocksUpdatePacket filtered = packet.canvas$filter(player.canvas$visibility);
             if (filtered != null) {
                 player.connection.send(filtered);
+            } else {
+                ++withheld;
             }
+        }
+        if (statTime != 0L) {
+            ProtectionStats.end(ProtectionModule.PACKET_FILTERS, statTime, players.size());
+            ProtectionStats.withheld(ProtectionModule.PACKET_FILTERS, withheld);
         }
     }
 
@@ -132,7 +152,9 @@ public final class VisibilityFilters {
         if (players.isEmpty()) {
             return;
         }
+        final long statTime = ProtectionStats.start();
         final BlockDisguises.LightScan disguiseScan = BlockDisguises.scan((ServerLevel) level, packet);
+        ProtectionStats.end(ProtectionModule.BLOCK_DISGUISES, statTime, 1);
         for (final ServerPlayer player : players) {
             final ClientboundLightUpdatePacket filtered = player.canvas$visibility.filterLightUpdate(packet, disguiseScan);
             if (filtered != null) {
@@ -146,6 +168,12 @@ public final class VisibilityFilters {
      * note blocks, spawner resets...), which would otherwise give away hidden blocks to everyone within 64 blocks.
      */
     public static void broadcastBlockEvent(final ServerLevel level, final BlockPos pos, final ClientboundBlockEventPacket packet) {
+        final long statTime = ProtectionStats.start();
+        broadcastBlockEvent0(level, pos, packet);
+        ProtectionStats.end(ProtectionModule.PACKET_FILTERS, statTime, 1);
+    }
+
+    private static void broadcastBlockEvent0(final ServerLevel level, final BlockPos pos, final ClientboundBlockEventPacket packet) {
         final double range = 64.0;
         final BlockState state = level.getBlockState(pos);
         final Direction pistonFacing = packet.getBlock() instanceof PistonBaseBlock && state.hasProperty(PistonBaseBlock.FACING) ? state.getValue(PistonBaseBlock.FACING) : null;
@@ -226,6 +254,12 @@ public final class VisibilityFilters {
      * </ul>
      */
     public static void broadcastLevelEvent(final ServerLevel level, final @Nullable Player except, final int type, final BlockPos pos, final int data) {
+        final long statTime = ProtectionStats.start();
+        broadcastLevelEvent0(level, except, type, pos, data);
+        ProtectionStats.end(ProtectionModule.PACKET_FILTERS, statTime, 1);
+    }
+
+    private static void broadcastLevelEvent0(final ServerLevel level, final @Nullable Player except, final int type, final BlockPos pos, final int data) {
         final double range = 64.0;
         final boolean blockBreak = type == LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK || type == LevelEvent.PARTICLES_DESTROY_BLOCK;
         final BlockState state = blockBreak ? Block.stateById(data) : null;
