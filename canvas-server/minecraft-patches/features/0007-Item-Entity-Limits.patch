@@ -5,7 +5,7 @@ Subject: [PATCH] Item Entity Limits
 
 
 diff --git a/net/minecraft/world/entity/item/ItemEntity.java b/net/minecraft/world/entity/item/ItemEntity.java
-index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8f69e90f3 100644
+index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..a8478c8e812735db08c45405abc50f6c1a50869c 100644
 --- a/net/minecraft/world/entity/item/ItemEntity.java
 +++ b/net/minecraft/world/entity/item/ItemEntity.java
 @@ -55,6 +55,13 @@ public class ItemEntity extends Entity implements TraceableEntity {
@@ -22,13 +22,17 @@ index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8
  
      public ItemEntity(final EntityType<? extends ItemEntity> type, final Level level) {
          super(type, level);
-@@ -208,8 +215,19 @@ public class ItemEntity extends Entity implements TraceableEntity {
+@@ -208,8 +215,23 @@ public class ItemEntity extends Entity implements TraceableEntity {
                  || Mth.floor(this.zo) != Mth.floor(this.getZ());
              int rate = moved && !level().canvasConfig().entities.itemEntities.itemEntitiesWaitTwoSecondsForMergeCheckAlways ? 2 : 40; // Canvas - item entity wait 2s for merge check config
              if (this.tickCount % rate == 0 && !this.level().isClientSide() && this.isMergable()) {
 -                this.mergeWithNeighbours();
-+                this.mergeWithNeighbours(true); // Canvas - item entity limits
-             }
++                // Canvas start - item merge budget
++                if (!io.canvasmc.canvas.world.item.ItemMergeBudget.exhausted(this)) {
++                    this.mergeWithNeighbours(true); // Canvas - item entity limits
++                }
++                // Canvas end - item merge budget
++            }
 +            // Canvas start - item entity limits
 +            if (!this.level().isClientSide() && !this.isRemoved()) {
 +                final int itemCap = io.canvasmc.canvas.GlobalConfiguration.getInstance().itemEntities.maxItemEntitiesPerChunk;
@@ -38,12 +42,12 @@ index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8
 +                        return;
 +                    }
 +                }
-+            }
+             }
 +            // Canvas end - item entity limits
  
              if (this.age != -32768) {
                  this.age++;
-@@ -254,6 +272,21 @@ public class ItemEntity extends Entity implements TraceableEntity {
+@@ -254,10 +276,26 @@ public class ItemEntity extends Entity implements TraceableEntity {
      }
  
      private void mergeWithNeighbours() {
@@ -64,8 +68,14 @@ index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8
 +        // Canvas end - item entity limits
          if (this.isMergable()) {
              double radius = this.level().spigotConfig.itemMerge; // Spigot
++            final io.canvasmc.canvas.world.item.ItemMergeBudget budget = io.canvasmc.canvas.world.item.ItemMergeBudget.current(this); // Canvas - item merge budget
              for (ItemEntity entity : this.level()
-@@ -276,6 +309,77 @@ public class ItemEntity extends Entity implements TraceableEntity {
+-                .getEntitiesOfClass(ItemEntity.class, this.getBoundingBox().inflate(radius, this.level().paperConfig().entities.behavior.onlyMergeItemsHorizontally ? 0 : radius - 0.5D, radius), other -> other != this && other.isMergable())) { // Spigot // Paper - configuration to only merge items horizontally
++                .getEntitiesOfClass(ItemEntity.class, this.getBoundingBox().inflate(radius, this.level().paperConfig().entities.behavior.onlyMergeItemsHorizontally ? 0 : radius - 0.5D, radius), other -> { budget.count(); return other != this && other.isMergable(); })) { // Canvas - item merge budget // Spigot // Paper - configuration to only merge items horizontally
+                 if (entity.isMergable()) {
+                     // Paper start - Fix items merging through walls
+                     if (this.level().paperConfig().fixes.fixItemsMergingThroughWalls) {
+@@ -276,6 +314,78 @@ public class ItemEntity extends Entity implements TraceableEntity {
          }
      }
  
@@ -91,10 +101,11 @@ index 7bc91412ae6f113b08c37b26f4f80d1e8a2729f2..819709e076b62fa77c35dda886653db8
 +
 +        final double radius = this.level().spigotConfig.itemMerge;
 +        final java.util.List<ItemEntity> candidates = new it.unimi.dsi.fastutil.objects.ObjectArrayList<>();
++        final io.canvasmc.canvas.world.item.ItemMergeBudget budget = io.canvasmc.canvas.world.item.ItemMergeBudget.current(this); // Canvas - item merge budget
 +        ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel) this.level()).moonrise$getEntityLookup().getEntities(
 +            ItemEntity.class, null,
 +            this.getBoundingBox().inflate(radius, this.level().paperConfig().entities.behavior.onlyMergeItemsHorizontally ? 0 : radius - 0.5D, radius),
-+            candidates, other -> other != this && other.getItem().getItem() == ownItem && other.isMergable(), config.maxCandidates
++            candidates, other -> { budget.count(); return other != this && other.getItem().getItem() == ownItem && other.isMergable(); }, config.maxCandidates
 +        );
 +        for (final ItemEntity entity : candidates) {
 +            if (this.canvas$tryMergeChecked(entity) && !this.isMergable()) {

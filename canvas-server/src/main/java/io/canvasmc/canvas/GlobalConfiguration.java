@@ -648,6 +648,12 @@ public class GlobalConfiguration extends Part {
                     "despawn and items dropped by a player within protect-player-drops-ticks are never removed. A",
                     "warning with the chunk coordinates is logged at most once a minute per chunk, so farms can be found"
                 ).greaterThanOrEqualTo(0.0F);
+            option("maxMergeChecksPerRegionTick")
+                .docs(
+                    "Most item pairs a region compares for merging in one tick, 0 for no limit. Once a region used them",
+                    "up, its remaining items don't look for something to merge with until a later tick, so no pile can",
+                    "stall a region with merging. Nothing is removed. Works with and without cheaper-merging"
+                ).greaterThanOrEqualTo(0.0F);
             option("capCheckIntervalTicks").docs("Ticks between two checks of the same chunk against the limit").greaterThan(0.0F);
             option("protectPlayerDropsTicks")
                 .docs("Items dropped by a player (or for a player, like death drops) are not removed by the limit until they are this many ticks old")
@@ -669,6 +675,7 @@ public class GlobalConfiguration extends Part {
         }
 
         public int maxItemEntitiesPerChunk = 0;
+        public int maxMergeChecksPerRegionTick = 0;
         public int capCheckIntervalTicks = 20;
         public int protectPlayerDropsTicks = 6000;
     }
